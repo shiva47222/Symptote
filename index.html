@@ -680,8 +680,8 @@ canvas.addEventListener('pointermove', e => {
   const dx = e.clientX - lastMX;
   const dy = e.clientY - lastMY;
 
-  rotY += dx * 0.008;
-  rotX += dy * 0.008;
+  rotY -= dx * 0.008;
+  rotX -= dy * 0.008;
 
   rotX = Math.max(
     -Math.PI / 2,
