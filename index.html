@@ -22,7 +22,6 @@
       flex-direction: column;
       align-items: center;
       padding: 1.5rem 0;
-      gap: 0;
     }
 
     canvas#sym {
@@ -32,8 +31,6 @@
       touch-action: none;
       cursor: grab;
     }
-
-    .hint { font-size: 11px; color: #aaa; }
   </style>
 </head>
 
@@ -233,12 +230,6 @@ function missAngle(seed) {
   return Math.PI / 2 + seededRand(seed + 11, 0) * Math.PI * 0.9;
 }
 
-function missPlane(seed, t, v) {
-  const th = missAngle(seed);
-  return [t, v * Math.sin(th), v * Math.cos(th)];
-}
-
-// Cache miss-plane angle rather than recalculating it per point.
 function createMissPlane(seed) {
   const th = missAngle(seed);
   const s = Math.sin(th);
@@ -266,7 +257,7 @@ function baseMissBlue(seed, t) {
 let cachedGhosts = [];
 let activeGeometry = null;
 
-function generateMissGeometry(seed, pinkParams, blueParams) {
+function generateMissGeometry(seed) {
   const pink = [];
   const blue = [];
   const asym = [];
@@ -354,13 +345,10 @@ function generateMeetGeometry(seed) {
 function generateGeometry() {
   const seed = clickSeeds[49];
 
-  // Generate all ghost curves only once per case.
   cachedGhosts = [];
 
   for (let i = 0; i < 49; i++) {
-    cachedGhosts.push(
-      generateMissGeometry(clickSeeds[i])
-    );
+    cachedGhosts.push(generateMissGeometry(clickSeeds[i]));
   }
 
   activeGeometry = isMeetCase
@@ -374,32 +362,13 @@ function nextCase() {
 }
 
 // =====================================================
-// CAMERA / PROJECTION
+// FULL SPHERE CAMERA
 // =====================================================
 
+// Unrestricted rotation angles.
+// No hemisphere clamp: rotX can pass through the poles.
 let rotX = 0.38;
 let rotY = -0.55;
-
-function projectInto(pt, out, index) {
-  const x = pt[0], y = pt[1], z = pt[2];
-
-  const cY = Math.cos(rotY);
-  const sY = Math.sin(rotY);
-
-  const x1 = x * cY + z * sY;
-  const z1 = -x * sY + z * cY;
-
-  const cX = Math.cos(rotX);
-  const sX = Math.sin(rotX);
-
-  const y1 = y * cX - z1 * sX;
-  const z2 = y * sX + z1 * cX;
-
-  const d = fov / (fov + z2 * sc * 0.5 + sc * 0.8);
-
-  out[index * 2] = cx + x1 * sc * d;
-  out[index * 2 + 1] = cy - y1 * sc * d;
-}
 
 function projectAll(pts) {
   const out = new Float32Array(pts.length * 2);
@@ -428,9 +397,8 @@ function projectAll(pts) {
 }
 
 function project(pt) {
-  const out = new Float32Array(2);
-  projectInto(pt, out, 0);
-  return [out[0], out[1]];
+  const p = projectAll([pt]);
+  return [p[0], p[1]];
 }
 
 // =====================================================
@@ -486,6 +454,9 @@ function drawBackground() {
   const [lR, lG, lB] = bgL();
   const [mR, mG, mB] = bgMix();
 
+  const seed = clickSeeds[49];
+  const plane = isMeetCase ? null : createMissPlane(seed);
+
   for (let i = 0; i < bgSteps; i++) {
     const i0 = Math.floor(i / bgSteps * N);
     const i1 = Math.min(Math.floor((i + 1) / bgSteps * N), N);
@@ -510,9 +481,6 @@ function drawBackground() {
         fillQuad(top0, top1, bot1, bot0, mR, mG, mB, wa);
       }
     } else {
-      const seed = clickSeeds[49];
-      const plane = createMissPlane(seed);
-
       const av0 = missAsymVal(seed, t0);
       const av1 = missAsymVal(seed, t1);
 
@@ -572,7 +540,6 @@ function draw() {
     ? 'rgba(140,0,140,0.35)'
     : 'rgba(0,80,200,0.35)';
 
-  // Ghosts: cached 3D geometry, only projection is repeated.
   for (const ghost of cachedGhosts) {
     polyline(projectAll(ghost.pink), c1(), 1.5, 0.09);
     polyline(projectAll(ghost.blue), c2(), 1.5, 0.09);
@@ -641,7 +608,7 @@ function requestDraw() {
 }
 
 // =====================================================
-// POINTER INTERACTION
+// SPHERE-LIKE POINTER INTERACTION
 // =====================================================
 
 let dragging = false;
@@ -652,6 +619,8 @@ let lastMY = 0;
 
 let downMX = 0;
 let downMY = 0;
+
+const ROTATION_SPEED = 0.008;
 
 canvas.addEventListener('pointerdown', e => {
   if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -679,13 +648,14 @@ canvas.addEventListener('pointermove', e => {
   const dx = e.clientX - lastMX;
   const dy = e.clientY - lastMY;
 
-  rotY -= dx * 0.008;
-  rotX -= dy * 0.008;
+  // Reversed directions:
+  // Drag right = rotate left.
+  // Drag down = rotate upward.
+  rotY -= dx * ROTATION_SPEED;
+  rotX -= dy * ROTATION_SPEED;
 
-  rotX = Math.max(
-    -Math.PI / 2,
-    Math.min(Math.PI / 2, rotX)
-  );
+  // Intentionally no +/-90 degree clamp.
+  // This allows unrestricted rotation through both poles.
 
   lastMX = e.clientX;
   lastMY = e.clientY;
