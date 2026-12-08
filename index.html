@@ -608,11 +608,12 @@ function requestDraw() {
 }
 
 // =====================================================
-// SPHERE-LIKE POINTER INTERACTION
+// AXIS-LOCKED POINTER INTERACTION
 // =====================================================
 
 let dragging = false;
 let dragMoved = false;
+let lockedAxis = null;
 
 let lastMX = 0;
 let lastMY = 0;
@@ -621,12 +622,14 @@ let downMX = 0;
 let downMY = 0;
 
 const ROTATION_SPEED = 0.008;
+const AXIS_LOCK_THRESHOLD = 5;
 
 canvas.addEventListener('pointerdown', e => {
   if (e.button !== 0 && e.pointerType === 'mouse') return;
 
   dragging = true;
   dragMoved = false;
+  lockedAxis = null;
 
   downMX = lastMX = e.clientX;
   downMY = lastMY = e.clientY;
@@ -638,9 +641,29 @@ canvas.addEventListener('pointerdown', e => {
 canvas.addEventListener('pointermove', e => {
   if (!dragging) return;
 
+  const totalDX = e.clientX - downMX;
+  const totalDY = e.clientY - downMY;
+
+  // Determine whether the drag has started
+  if (!lockedAxis) {
+    if (
+      Math.abs(totalDX) < AXIS_LOCK_THRESHOLD &&
+      Math.abs(totalDY) < AXIS_LOCK_THRESHOLD
+    ) {
+      return;
+    }
+
+    // Lock to whichever direction has the greater movement
+    lockedAxis =
+      Math.abs(totalDX) >= Math.abs(totalDY)
+        ? 'horizontal'
+        : 'vertical';
+  }
+
+  // Track whether this was an actual drag
   if (
-    Math.abs(e.clientX - downMX) > 4 ||
-    Math.abs(e.clientY - downMY) > 4
+    Math.abs(totalDX) > 4 ||
+    Math.abs(totalDY) > 4
   ) {
     dragMoved = true;
   }
@@ -648,14 +671,14 @@ canvas.addEventListener('pointermove', e => {
   const dx = e.clientX - lastMX;
   const dy = e.clientY - lastMY;
 
-  // Reversed directions:
-  // Drag right = rotate left.
-  // Drag down = rotate upward.
-  rotY -= dx * ROTATION_SPEED;
-  rotX -= dy * ROTATION_SPEED;
-
-  // Intentionally no +/-90 degree clamp.
-  // This allows unrestricted rotation through both poles.
+  // Apply rotation on ONE axis only
+  if (lockedAxis === 'horizontal') {
+    // Drag right = rotate left
+    rotY -= dx * ROTATION_SPEED;
+  } else if (lockedAxis === 'vertical') {
+    // Drag down = rotate upward
+    rotX -= dy * ROTATION_SPEED;
+  }
 
   lastMX = e.clientX;
   lastMY = e.clientY;
@@ -672,6 +695,8 @@ function finishDrag() {
   }
 
   dragging = false;
+  lockedAxis = null;
+
   canvas.style.cursor = 'grab';
 }
 
