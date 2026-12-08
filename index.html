@@ -361,45 +361,139 @@ function nextCase() {
   generateGeometry();
 }
 
+
 // =====================================================
-// FULL SPHERE CAMERA
+// CAMERA / PROJECTION — QUATERNION ARCBALL
 // =====================================================
 
-// Unrestricted rotation angles.
-// No hemisphere clamp: rotX can pass through the poles.
-let rotX = 0.38;
-let rotY = -0.55;
+let cameraQ = [1, 0, 0, 0]; // w, x, y, z
+
+function normalizeQ(q) {
+  const len = Math.hypot(...q);
+  return q.map(v => v / len);
+}
+
+function multiplyQ(a, b) {
+  const [aw, ax, ay, az] = a;
+  const [bw, bx, by, bz] = b;
+
+  return [
+    aw*bw - ax*bx - ay*by - az*bz,
+    aw*bx + ax*bw + ay*bz - az*by,
+    aw*by - ax*bz + ay*bw + az*bx,
+    aw*bz + ax*by - ay*bx + az*bw
+  ];
+}
+
+function axisAngleQ(axis, angle) {
+  const half = angle / 2;
+  const s = Math.sin(half);
+
+  return [
+    Math.cos(half),
+    axis[0] * s,
+    axis[1] * s,
+    axis[2] * s
+  ];
+}
+
+function rotateVectorQ(v, q) {
+  const p = [0, v[0], v[1], v[2]];
+  const qi = [q[0], -q[1], -q[2], -q[3]];
+
+  const result = multiplyQ(
+    multiplyQ(q, p),
+    qi
+  );
+
+  return result.slice(1);
+}
+
+// Virtual trackball projection
+function arcballPoint(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+
+  const size = Math.min(rect.width, rect.height);
+
+  let x = (2 * (clientX - rect.left) - rect.width) / size;
+  let y = (rect.height - 2 * (clientY - rect.top)) / size;
+
+  const d = x*x + y*y;
+
+  let z;
+
+  if (d <= 0.5) {
+    z = Math.sqrt(1 - d);
+  } else {
+    z = 0.5 / Math.sqrt(d);
+  }
+
+  return [
+    x,
+    y,
+    z
+  ].map(v => v / Math.hypot(x, y, z));
+}
+
+// Rotate camera using two points on the virtual sphere
+function rotateArcball(from, to) {
+  const cross = [
+    from[1]*to[2] - from[2]*to[1],
+    from[2]*to[0] - from[0]*to[2],
+    from[0]*to[1] - from[1]*to[0]
+  ];
+
+  const dot = Math.max(-1, Math.min(1,
+    from[0]*to[0] +
+    from[1]*to[1] +
+    from[2]*to[2]
+  ));
+
+  const crossLen = Math.hypot(...cross);
+
+  if (crossLen < 0.000001) return;
+
+  const angle = Math.atan2(crossLen, dot);
+
+  const delta = axisAngleQ(
+    cross.map(v => v / crossLen),
+    angle
+  );
+
+  cameraQ = normalizeQ(
+    multiplyQ(cameraQ, delta)
+  );
+}
+
+function projectInto(pt, out, index) {
+  const rotated = rotateVectorQ(pt, cameraQ);
+
+  const x = rotated[0];
+  const y = rotated[1];
+  const z = rotated[2];
+
+  const d = fov / (fov + z * sc * 0.5 + sc * 0.8);
+
+  out[index * 2] = cx + x * sc * d;
+  out[index * 2 + 1] = cy - y * sc * d;
+}
 
 function projectAll(pts) {
   const out = new Float32Array(pts.length * 2);
 
-  const cY = Math.cos(rotY);
-  const sY = Math.sin(rotY);
-  const cX = Math.cos(rotX);
-  const sX = Math.sin(rotX);
-
   for (let i = 0; i < pts.length; i++) {
-    const [x, y, z] = pts[i];
-
-    const x1 = x * cY + z * sY;
-    const z1 = -x * sY + z * cY;
-
-    const y1 = y * cX - z1 * sX;
-    const z2 = y * sX + z1 * cX;
-
-    const d = fov / (fov + z2 * sc * 0.5 + sc * 0.8);
-
-    out[i * 2] = cx + x1 * sc * d;
-    out[i * 2 + 1] = cy - y1 * sc * d;
+    projectInto(pts[i], out, i);
   }
 
   return out;
 }
 
 function project(pt) {
-  const p = projectAll([pt]);
-  return [p[0], p[1]];
+  const out = new Float32Array(2);
+  projectInto(pt, out, 0);
+  return [out[0], out[1]];
 }
+
 
 // =====================================================
 // DRAWING
@@ -607,20 +701,18 @@ function requestDraw() {
   });
 }
 
+
 // =====================================================
-// SPHERE-LIKE POINTER INTERACTION
+// POINTER INTERACTION — ARCBALL
 // =====================================================
 
 let dragging = false;
 let dragMoved = false;
 
-let lastMX = 0;
-let lastMY = 0;
+let lastArcballPoint = null;
 
 let downMX = 0;
 let downMY = 0;
-
-const ROTATION_SPEED = 0.008;
 
 canvas.addEventListener('pointerdown', e => {
   if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -628,15 +720,20 @@ canvas.addEventListener('pointerdown', e => {
   dragging = true;
   dragMoved = false;
 
-  downMX = lastMX = e.clientX;
-  downMY = lastMY = e.clientY;
+  downMX = e.clientX;
+  downMY = e.clientY;
+
+  lastArcballPoint = arcballPoint(
+    e.clientX,
+    e.clientY
+  );
 
   canvas.setPointerCapture(e.pointerId);
   canvas.style.cursor = 'grabbing';
 });
 
 canvas.addEventListener('pointermove', e => {
-  if (!dragging) return;
+  if (!dragging || !lastArcballPoint) return;
 
   if (
     Math.abs(e.clientX - downMX) > 4 ||
@@ -645,20 +742,15 @@ canvas.addEventListener('pointermove', e => {
     dragMoved = true;
   }
 
-  const dx = e.clientX - lastMX;
-  const dy = e.clientY - lastMY;
+  const current = arcballPoint(
+    e.clientX,
+    e.clientY
+  );
 
-  // Reversed directions:
-  // Drag right = rotate left.
-  // Drag down = rotate upward.
-  rotY -= dx * ROTATION_SPEED;
-  rotX -= dy * ROTATION_SPEED;
+  // Reversed rotation direction
+  rotateArcball(current, lastArcballPoint);
 
-  // Intentionally no +/-90 degree clamp.
-  // This allows unrestricted rotation through both poles.
-
-  lastMX = e.clientX;
-  lastMY = e.clientY;
+  lastArcballPoint = current;
 
   requestDraw();
 });
@@ -672,6 +764,8 @@ function finishDrag() {
   }
 
   dragging = false;
+  lastArcballPoint = null;
+
   canvas.style.cursor = 'grab';
 }
 
@@ -682,6 +776,14 @@ canvas.addEventListener('lostpointercapture', finishDrag);
 // =====================================================
 // INITIALIZATION
 // =====================================================
+
+// Initial camera orientation
+cameraQ = normalizeQ(
+  multiplyQ(
+    axisAngleQ([0, 1, 0], -0.55),
+    axisAngleQ([1, 0, 0], 0.38)
+  )
+);
 
 newClickSeeds();
 generateGeometry();
